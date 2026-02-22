@@ -1,0 +1,229 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: moderation-postgres
+    environment:
+      POSTGRES_USER: moderation_user
+      POSTGRES_PASSWORD: moderation_pass
+      POSTGRES_DB: content_moderation
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U moderation_user -d content_moderation"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - moderation_network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: moderation-redis
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - moderation_network
+
+  # RabbitMQ Message Broker
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: moderation-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"   # AMQP
+      - "15672:15672" # Management UI
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - moderation_network
+
+  # FastAPI Application
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: moderation-api
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+    environment:
+      - ENVIRONMENT=development
+      - DEBUG=True
+      - DATABASE_URL=postgresql://moderation_user:moderation_pass@postgres:5432/content_moderation
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+      - API_KEYS=dev_key_12345,test_key_67890
+      - RATE_LIMIT_PER_MINUTE=1000
+      - RATE_LIMIT_PER_HOUR=50000
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - model_cache:/app/model_cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - moderation_network
+    restart: unless-stopped
+
+  # Celery Worker - Text Processing
+  celery-worker-text:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: moderation-celery-text
+    command: celery -A workers.celery_app worker --loglevel=info --queues=text --concurrency=4
+    environment:
+      - ENVIRONMENT=development
+      - DATABASE_URL=postgresql://moderation_user:moderation_pass@postgres:5432/content_moderation
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+      
+    volumes:
+      - .:/app
+      - model_cache:/app/model_cache
+    depends_on:
+      - rabbitmq
+      - redis
+      - postgres
+    networks:
+      - moderation_network
+    restart: unless-stopped
+
+  # Celery Worker - Batch Processing
+  celery-worker-batch:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: moderation-celery-batch
+    command: celery -A workers.celery_app worker --loglevel=info --queues=batch --concurrency=2
+    environment:
+      - ENVIRONMENT=development
+      - DATABASE_URL=postgresql://moderation_user:moderation_pass@postgres:5432/content_moderation
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+    volumes:
+      - .:/app
+      - model_cache:/app/model_cache
+    depends_on:
+      - rabbitmq
+      - redis
+      - postgres
+    networks:
+      - moderation_network
+    restart: unless-stopped
+
+  # Celery Beat - Periodic Tasks
+  celery-beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: moderation-celery-beat
+    command: celery -A workers.celery_app beat --loglevel=info
+    environment:
+      - ENVIRONMENT=development
+      - DATABASE_URL=postgresql://moderation_user:moderation_pass@postgres:5432/content_moderation
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+    volumes:
+      - .:/app
+    depends_on:
+      - rabbitmq
+      - redis
+    networks:
+      - moderation_network
+    restart: unless-stopped
+
+  # Flower - Celery Monitoring
+  flower:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: moderation-flower
+    command: celery -A workers.celery_app flower --port=5555
+    environment:
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    ports:
+      - "5555:5555"
+    depends_on:
+      - rabbitmq
+      - redis
+    networks:
+      - moderation_network
+    restart: unless-stopped
+
+  # Prometheus - Metrics
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: moderation-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - moderation_network
+    restart: unless-stopped
+
+  # Grafana - Visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: moderation-grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infrastructure/monitoring/grafana-dashboard.json:/etc/grafana/provisioning/dashboards/dashboard.json
+    depends_on:
+      - prometheus
+    networks:
+      - moderation_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+  model_cache:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  moderation_network:
+    driver: bridge
