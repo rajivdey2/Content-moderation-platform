@@ -115,55 +115,7 @@ A production-ready, high-performance content moderation system built with FastAP
 - **Grafana** - Visualization and dashboards
 - **Nginx** - Load balancing and reverse proxy
 
-## 🚀 Quick Start
-
-### Prerequisites
-- Docker & Docker Compose
-- Python 3.10+
-- 4GB+ RAM (for ML models)
-
-### 1. Clone Repository
-```bash
-git clone https://github.com/yourusername/content-moderation-platform.git
-cd content-moderation-platform
-```
-
-### 2. Environment Setup
-```bash
-# Copy environment template
-cp .env.example .env
-
-# Edit configuration (API keys, etc.)
-nano .env
-```
-
-### 3. Start Services
-```bash
-# Start all services
-docker-compose up -d
-
-# Check logs
-docker-compose logs -f api
-
-# View services
-docker-compose ps
-```
-
-### 4. Verify Installation
-```bash
-# Health check
-curl http://localhost:8000/health
-
-# Test moderation
-curl -X POST http://localhost:8000/api/v1/moderate/text \
-  -H "X-API-Key: dev_key_12345" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "content": "This is a test message",
-    "async_processing": false
-  }'
-```
-
+ 
 ## 📚 API Documentation
 
 ### Interactive Docs
@@ -339,27 +291,10 @@ Structured logging with multiple levels:
 - **WARNING**: Rate limits, degraded performance
 - **ERROR**: Failed requests, exceptions
 - **DEBUG**: Detailed debugging information
-
-## 🤝 Contributing
-
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## 📄 License
-
-MIT License - see [LICENSE](LICENSE) file.
-
-## 🙏 Acknowledgments
-
-- HuggingFace for transformer models
-- FastAPI community
-- Celery project
-
-## 📞 Support
-
-- **Issues**: [GitHub Issues](https://github.com/yourusername/repo/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/yourusername/repo/discussions)
-- **Email**: support@yourcompany.com
-
+ 
+ 
+ 
+ 
 ## 🗺️ Roadmap
 
 - [ ] Video moderation support
@@ -373,4 +308,3 @@ MIT License - see [LICENSE](LICENSE) file.
 
 ---
 
-**Built with ❤️ for content safety and platform integrity**
